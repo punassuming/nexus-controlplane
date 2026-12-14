@@ -18,6 +18,7 @@ import { buildServer } from '../src/server.ts';
 import { Push } from '../src/push.ts';
 import { TaskStore } from '../src/tasks.ts';
 import { Upstreams, type Upstream } from '../src/upstreams.ts';
+import type { Viewport } from '../src/viewport.ts';
 import { MockNexus } from './mock-nexus.ts';
 
 /** Typed options as get_state returns them for a Claude Code permission prompt. */
@@ -81,13 +82,18 @@ export async function atPrompt(h: Harness, detail = 'Bash: npm test', options = 
 }
 
 /** The HTTP server (UI API + orchestrator endpoint) on a random loopback port. */
-export async function serve(t: TestContext, h: Harness, auth: Parameters<typeof buildServer>[0]['auth'] = { mode: 'none', token: '', allowedUsers: [] }) {
+export async function serve(
+  t: TestContext,
+  h: Harness,
+  auth: Parameters<typeof buildServer>[0]['auth'] = { mode: 'none', token: '', allowedUsers: [] },
+  extra: { viewport?: Viewport } = {},
+) {
   const secret = 's'.repeat(43);
   const dir = tmp('cp-clients-');
   const clients = new ClientRegistry(join(dir, 'clients.json'));
   const app = buildServer({
     db: h.db, upstreams: h.upstreams, tasks: h.tasks, approvals: h.approvals, bus: h.bus, policy: h.policy, limits: h.limits, calls: h.calls, push: h.push,
-    clients, gatewaySecret: () => secret, auth, status: () => ({ online: true }),
+    clients, gatewaySecret: () => secret, auth, status: () => ({ online: true }), ...extra,
   });
   await app.listen({ host: '127.0.0.1', port: 0 });
   t.after(() => app.close());

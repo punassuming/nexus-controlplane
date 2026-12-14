@@ -13,6 +13,7 @@ import { createProxy, gatewayClient, type ProxyDeps } from './proxy.ts';
 import type { Push } from './push.ts';
 import type { Policy } from './policy.ts';
 import { PolicyError, type TaskStore } from './tasks.ts';
+import type { Viewport } from './viewport.ts';
 
 export interface Deps extends ProxyDeps {
   tasks: TaskStore;
@@ -27,6 +28,8 @@ export interface Deps extends ProxyDeps {
   gatewaySecret: () => string;
   status: () => { online: boolean; lastError?: string; tools?: string[] };
   auth: { mode: AuthMode; token: string; allowedUsers: string[] };
+  /** Every linked Nexus, live (CONTROLPLANE_NEXUS). Without it, /api/viewport says how to link one. */
+  viewport?: Viewport;
 }
 
 declare module 'fastify' {
@@ -98,6 +101,9 @@ export function buildServer(d: Deps) {
     return d.push.notify({ title: 'Nexus Control Plane', body: `Test notification for ${req.user}`, url: '/', tag: 'test' });
   });
   app.get('/api/status', async (req) => ({ ...status(), user: req.user }));
+  app.get('/api/viewport', async (_req, reply) =>
+    d.viewport ? d.viewport.snapshot() : reply.code(503).send({ error: 'no Nexus linked: set CONTROLPLANE_NEXUS (local, or ssh:<host>)' }),
+  );
   app.get('/api/tasks', async () => tasks.list());
   app.get('/api/approvals', async (req) => approvals.list((req.query as any).status));
   app.get('/api/policy', async () => ({ policy: d.policy.get(), error: d.policy.error ?? null, limits: d.limits.status() }));
