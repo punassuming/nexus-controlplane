@@ -10,6 +10,11 @@ Nexus client, as the Nexus app is. It links to nexusd's own socket (or to a Nexu
 bridge`), keeps a live picture of every terminal, agent, run and approval from nexusd's events, and serves that
 picture, and gated control over it, to you and to outside agents.
 
+**In Nexus it is a module, off unless you turn it on.** Everything Nexus needs for it sits behind one setting,
+`modules.controlPlane`, off by default. With it off, Nexus runs exactly as it does today: see
+[Nexus side: a module you can switch off](#nexus-side-a-module-you-can-switch-off). The Nexus changes wait until
+the other open Nexus work (the hardening items, the Agent tab's decoders) has landed.
+
 ## Where Nexus is today
 
 Checked against punassuming/nexus `main` at 0.23.0 (`811bcd3`).
@@ -55,9 +60,10 @@ outside agent ── HTTPS, its key ──▶ gateway ──▶ control plane: M
                                                                         └─ link ── ssh host nexus bridge ───────▶ nexusd (a Nexus server)
 ```
 
-- **A Nexus client, like the app.** One link per nexusd. On this machine it uses nexusd's socket and the admin token
-  nexusd writes next to it; elsewhere it runs `ssh -o BatchMode=yes <host> nexus bridge`, exactly what Connect to
-  Server does. No Nexus change is needed for any of it.
+- **A Nexus client, like the app.** One link per nexusd. On this machine it uses nexusd's socket; elsewhere it runs
+  `ssh -o BatchMode=yes <host> nexus bridge`, exactly what Connect to Server does. It authenticates with a control
+  token that Nexus issues only while the module is on. Until that exists (phase 1, trials only), it can use the
+  admin token nexusd writes next to its socket.
 - **The link calls only listed methods.** `NEXUS_METHODS` in `src/nexusd/link.ts` is the whole list. Any other
   method is refused before it is sent, and a test holds that. Settings, integrations, privacy, access grants,
   history resume and server updates are never on it.
@@ -103,7 +109,7 @@ You always see and may act on everything.
 
 | Class | Examples (nexusd method) | Default for an outside agent |
 |---|---|---|
-| Look | viewport, `read`, `agent.result`, `where`, `resources`, `usage`, journal and knowledge | Allowed within its reach |
+| Look | viewport, `read`, `agent.result`, `where`, `resources`, usage (from `list`), journal and knowledge | Allowed within its reach |
 | Guide | `prompt` (never `force`), `agent.notify` (inbox message), a run post, `run.answer` | Allowed on its own; on another's, your approval |
 | Dispatch | `agent.start`, `run.create`, `run.start`, `task.retry` | Policy: agents, folders, active-task and per-hour limits |
 | Answer for you | an agent's approval menu (`send` of the option's key), `workspace.answer`, `run.approve` | Refusing an agent's menu runs at once; approving runs at once only under a low-risk rule; everything else waits for your phone. Command and run approvals: you only |
@@ -157,34 +163,97 @@ proxy (`data/upstreams.json`) stay as they are.
 | Phase | What | State |
 |---|---|---|
 | 1 | The link (`src/nexusd/`): nexusd's framing and hello, the method list, local socket and SSH bridge, version check, refusal inside a Nexus terminal. The viewport (`src/viewport.ts`), the capability list, `GET /api/viewport`, `npm run viewport`. Tests against a stand-in nexusd that speaks the real wire format (`test/mock-nexusd.ts`), and an SSH bridge stand-in | **This branch** |
-| 2 | Move the proxy onto the link: the Poller and Limits read events and `resources` instead of `watch_agents`; approvals check live state from the viewport; the outside tools take the vocabulary above; read-only reach (`observe`, `all`) for Look; a viewport panel in the web UI; README rewritten; the MCP mock and `NEXUS_SUPERVISOR_TOKEN` retired. Methods added: `read`, `agent.result`, `where`, `usage`, `journal.list`, `knowledge.search` | Next |
-| 3 | Control and dispatch on the link, each behind its gate: `agent.start`, `prompt`, `agent.notify`, `send`, `kill`, `process.pause`, `agent.resume`, `run.create`, `run.start`, `run.pause`, `run.end`, `run.answer`, `task.retry`, `task.skip`, and for you only `workspace.answer` and `run.approve`. Folds in #2 | After 2 |
+| 2 | The link uses Nexus's control token, and says "the control plane is off in Nexus (modules.controlPlane)" when nexusd refuses it; the admin token only with `CONTROLPLANE_NEXUS_ADMIN=1`, for trials. Move the proxy onto the link: the Poller and Limits read events and `resources` instead of `watch_agents`; approvals check live state from the viewport; the outside tools take the vocabulary above; read-only reach (`observe`, `all`) for Look; a viewport panel in the web UI; README rewritten; the MCP mock and `NEXUS_SUPERVISOR_TOKEN` retired. Methods added: `read`, `agent.result`, `where`, `journal.list`, `knowledge.search` | After N1 and N2 below |
+| 3 | Control and dispatch on the link, each behind its gate and within the ceiling Nexus sets (`controlPlane.allow`): `agent.start`, `prompt`, `agent.notify`, `send`, `kill`, `process.pause`, `agent.resume`, `run.create`, `run.start`, `run.pause`, `run.end`, `run.answer`, `task.retry`, `task.skip`, and for you only `workspace.answer` and `run.approve`. Folds in #2 | After 2 |
 | 4 | Running it for real: systemd user units (#4), a trial against a real Nexus on the Hermes box, the wakes and tokens check from #1 | After 3 |
 
 ### punassuming/nexus
 
-Nothing is required for phases 1 to 3. Recommended, each as its own pull request when you want it:
+The changes in [Nexus side: a module you can switch off](#nexus-side-a-module-you-can-switch-off), as three pull
+requests, after the other open Nexus work has landed:
 
-1. **A scoped control credential.** A third kind of access in nexusd, for a program outside Nexus: created and
-   revoked with `nexus control token create|revoke` (admin only), stored as a hash, with an expiry, and held in
-   `authorize()` to its own method list (the link's). It replaces holding the admin token, so a fault in the control
-   plane can't reach the rest of your Nexus. This is #58's idea, rebuilt for reaching every terminal rather than
-   one.
-2. **A protocol contract test.** A fixture of the messages and events the control plane uses, checked in Nexus's
-   own tests, so a change that would break it fails there first (or publish `@nexus/protocol`, now private).
-3. Only if agents inside Nexus need it: an MCP `agent pause` action. The control plane pauses through
-   `process.pause` and doesn't need it.
+| Step | Pull request | Changes (numbered below) |
+|---|---|---|
+| N1 | nexusd, protocol and the `nexus` command: the switch, the control credential, its method ceiling, events and start checks | 1 to 6 |
+| N2 | The app: the setting, the Control Plane module (page, status bar item, Guide chapter), and sending the switch to every nexusd | 7 to 9 |
+| N3 | A protocol contract test: the messages and events the control plane uses, checked in Nexus's own tests | 10 |
+
+Not needed: an MCP `agent pause` action. The control plane pauses through `process.pause`.
+
+## Nexus side: a module you can switch off
+
+Nexus's own rule for modules (`docs/modules.md`): a module lives in its own folder, reaches core only through the
+kit, and a `modules.<id>` setting switches it off without changing anything about terminals or agents. The control
+plane is a separate program, so in Nexus the module is three things: a switch nexusd obeys, the credential the
+control plane links with, and a page in the app where you see and revoke it. All of it is off until you turn it on.
+
+**Why the admin token can't stay.** A setting can't switch off a program that holds the admin token: that token is
+the app's own and may call everything. So the module needs its own credential, which nexusd issues and honours only
+while the switch is on. Phase 1's admin-token link stays for trials on your own machine, and nothing else.
+
+### The settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `modules.controlPlane` | `false` | The switch. Off: nexusd refuses control tokens, issues none, and sends control connections nothing; the app has no Control Plane page or status item. Turning it off closes every control connection at once |
+| `controlPlane.allow` | `look` | The most a control token may do, enforced by nexusd whatever the control plane's own policy says. `look`: read only (the viewport, screens, results, resources, journal). `act`: also start, prompt, message, type, pause, stop and resume agents, and create and steer runs. `answer`: also answer command approvals and approve runs |
+
+Like orchestration, the app sends these to this machine's nexusd and to every Nexus server's (`remote-policy.ts`),
+and a nexusd starts with the module off until the app tells it otherwise.
+
+### The changes
+
+Each row says what the change does with the module on, and what it does with it off.
+
+| # | Change | Where | With the module off |
+|---|---|---|---|
+| 1 | **The switch in nexusd.** `control.configure {enabled, allow}`, admin only, like `orchestration.configure`; nexusd's default is `{enabled: false, allow: 'look'}` | `daemon/src/server.ts`, a new `daemon/src/control.ts` | nexusd holds `enabled: false` and nothing reads it but the checks below |
+| 2 | **A third kind of access, `control`.** A hello with a control token gets `access: 'control'`. Tokens are created and revoked by the admin (`control.token.create {name, days}`, `control.token.revoke`, `control.token.list`), stored as a hash with a name and an expiry in nexusd's state folder, shown once on creation. Over `ssh host nexus bridge` the control plane says hello again with its control token, which replaces the bridge's admin access with control access (nexusd already takes a repeated hello's token this way) | `server.ts` hello, `control.ts`; `protocol/src/messages.ts` (`access: 'admin' \| 'session' \| 'control'`) | `control.token.create` answers `control_off`; a hello with a control token answers `control_off` and the connection closes. No token file is written until the first token is made |
+| 3 | **The method ceiling.** `authorize()` gets one new branch for `control` access: the method must be on the list for `controlPlane.allow` (`look`: `daemon.info`, `list`, `workspace.approvals`, `run.list`, `resources`, `read`, `agent.result`, `where`, `journal.list`, `knowledge.search`; `act` adds `agent.start`, `prompt`, `agent.notify`, `send`, `kill`, `process.pause`, `agent.resume`, `run.create`, `run.start`, `run.pause`, `run.end`, `run.answer`, `task.retry`, `task.skip`; `answer` adds `workspace.answer` and `run.approve`). Never on any list: settings, integrations, privacy, `access.configure`, `control.*`, `session.grant`, history, server updates | `server.ts` `authorize()` | No connection has `control` access, so the branch never runs. The `admin` and `session` branches are untouched |
+| 4 | **Events for control connections.** They get the events the viewport needs (`session.*`, `agent.state`, `workspace.approvals`, `run.changed`, `resource.alert`, `mcp.call`), and not the rest of the admin-only ones | `server.ts` `broadcastAdmin()` | No control connections, so nothing is sent; admin connections get exactly what they get today |
+| 5 | **Start checks apply.** A control token's `agent.start` gets a terminal's refusals (no option that turns off the new agent's approvals or sandbox), not the admin's skip | `server.ts` `authorize()` case `agent.start` | Not reached |
+| 6 | **The command.** `nexus control on\|off`, `nexus control token create <name> [--days N]\|revoke <name>\|list`, `nexus control status` (who is linked, since when, their last calls). Admin only, refused inside a Nexus terminal | `daemon/src/cli-main.ts` | `nexus control token create` says "The control plane is off in Nexus settings (modules.controlPlane)"; `status` says it is off. Nothing else in the CLI changes |
+| 7 | **The settings** `modules.controlPlane` and `controlPlane.allow`, sent with the rest of the remote policy | `app/src/shared/settings.ts`, `app/src/main/remote-policy.ts` | Sent as `{enabled: false}`, which is nexusd's default anyway |
+| 8 | **The Control Plane module**, in `renderer/src/modules/controlplane`: a page listing tokens (make, revoke) and who is linked with each, with their recent calls and a Disconnect; a status bar item while a control connection is live, so you can always see that something outside Nexus holds a link | `modules/controlplane/`, `modules/index.tsx`, `modules/kit.ts` (`ModuleId`), `shared/api.ts` (page kind), `preload`, `main`, `harness/fake-nexus.ts` | Not registered: no page, command, leader key or status item. The module boundary test holds it to its folder |
+| 9 | **Its Guide chapter**: what the control plane is, the switch, the ceiling, making and revoking a token | `modules/controlplane/guide.tsx` | The chapter shows and offers to turn the module on, as every module's does |
+| 10 | **The contract test**: a fixture of the hello, the methods and the events the control plane uses, with their shapes, checked against `protocol` | `packages/protocol/test/` | A test only: nothing runs in Nexus |
+
+Nothing changes in Nexus's MCP server: agents inside Nexus see the same eight tools either way.
+
+### Showing that off means today's Nexus
+
+Each pull request carries the tests that fail if the module changes anything while it is off:
+
+- **Access unchanged.** A table test runs `authorize()` for every method in `Methods`, as admin and as a terminal,
+  with the module off and on, and checks the answers are the same as before the change. Only `control` access
+  differs between off and on.
+- **Control refused when off.** A hello with a valid control token answers `control_off`; `control.token.create`
+  answers `control_off`; turning the module off closes a live control connection; no file is written to nexusd's
+  state folder.
+- **Events unchanged.** An admin connection receives the same events with the module off as before; with no control
+  connection, the control path sends nothing.
+- **The app unchanged.** A UI test with `modules.controlPlane` off finds no Control Plane page, command or status
+  item, and the existing UI tests pass untouched; the module boundary test covers the new folder.
+- **Starts checked.** With the module on and `allow: act`, a control token's `agent.start` with an option that turns
+  off approvals is refused, as a terminal's is.
 
 ## Risks
 
-- **The admin token is your whole Nexus.** Until the scoped credential exists, the control plane holds what the app
-  holds. Mitigations in this design: it runs as you, outside any Nexus terminal (the link refuses otherwise), on the
-  Nexus machine or reaching it by an SSH key only; the method list is fixed in code and tested; the gateway and
-  outside agents never see the token; the UI requires a login off loopback.
+- **The switch governs the control plane, not your account.** Anything running as you can read the admin token or
+  run `nexus bridge`, as the Nexus app does. The control token keeps a fault in the control plane, or an outside
+  agent it serves, inside the ceiling you set; it does not fence off a program that already has your shell.
+- **The admin token during phase 1.** Until N1 lands, a trial of the viewport holds what the app holds.
+  Mitigations: it runs as you, outside any Nexus terminal (the link refuses otherwise); the method list is fixed in
+  code and tested; the gateway and outside agents never see the token; from phase 2 it needs
+  `CONTROLPLANE_NEXUS_ADMIN=1`.
+- **Off after a restart.** As with orchestration, a nexusd takes the switch from the app, so after nexusd restarts
+  without the app the control plane waits until the app connects. Keeping the last setting in nexusd is a small
+  follow-up if that gets in the way on a server.
 - **An internal protocol.** nexusd's protocol is Nexus's own, not a published API. The link says which version it
   was built for and refuses an incompatible nexusd with a message, rather than half working. The contract test
   above would catch breaks earlier.
-- **Admin skips Nexus's own start checks**, so the control plane must apply them (above), with tests in phase 3.
+- **Admin skips Nexus's own start checks.** Change 5 makes nexusd apply them to control tokens; the control plane
+  applies them too, with tests in phase 3.
 - **Typing while you type.** A prompt Nexus holds while you type (`agents.typingQuietSeconds`) answers `held`;
   raw keys are not held, which is one more reason they wait for your phone.
 - **SSH reach is shell reach.** A key that runs `nexus bridge` on a host can run anything there as you; restrict it
@@ -192,8 +261,9 @@ Nothing is required for phases 1 to 3. Recommended, each as its own pull request
 
 ## Decisions that are yours
 
-1. **The credential:** the admin token now (works today, no Nexus change), or the scoped control credential in
-   Nexus first.
+1. **The ceiling:** `controlPlane.allow` starts at `look` (read only) when you turn the module on (proposed), so
+   the first weeks are the viewport alone; or start at `act`. (The credential question is settled by your ask for a
+   module: the control token, with the admin token for trials only.)
 2. **Where it runs:** on the machine running nexusd (local socket), or elsewhere over `ssh host nexus bridge`.
 3. **Outside agents' reach:** keep `own` as the default, or let a named agent `observe` or act on `all` agents
    ("control all agents" in your words suggests `all` for at least one).

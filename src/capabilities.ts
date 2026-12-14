@@ -45,7 +45,7 @@ export const CAPABILITIES: Capability[] = [
   { id: 'runs.approve', area: 'approvals', what: 'Approve a run start an agent asked for, or teamwork acceptance', method: 'run.approve', via: 'planned', phase: 3 },
   { id: 'commands.answer', area: 'approvals', what: 'Allow or refuse a repository command an agent asked to run', method: 'workspace.answer', via: 'planned', phase: 3 },
   { id: 'repo.journal', area: 'repository', what: "A repository's journal and the user's knowledge", method: 'journal.list / knowledge.search', mcp: 'repo.journal', via: 'planned', phase: 2 },
-  { id: 'history.usage', area: 'history', what: 'Token and cost totals across agents', method: 'usage', via: 'planned', phase: 2 },
-  { id: 'history.sessions', area: 'history', what: "Every agent's past conversations on the machine", method: 'history', via: 'app' },
+  { id: 'history.usage', area: 'history', what: 'Token and cost totals across agents', method: 'list (conversation)', via: 'planned', phase: 2 },
+  { id: 'history.sessions', area: 'history', what: "Every agent's past conversations on the machine", method: 'the app reads session files', via: 'app' },
   { id: 'settings', area: 'machine', what: 'Nexus settings, integrations, privacy, access grants, server updates', method: 'access.configure / integrations.* / privacy.* / server update', via: 'app' },
 ];
