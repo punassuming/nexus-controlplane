@@ -15,9 +15,16 @@ import { Push } from './push.ts';
 import { buildServer } from './server.ts';
 import { TaskStore } from './tasks.ts';
 import { Upstreams } from './upstreams.ts';
+import { parseTargets } from './nexusd/link.ts';
+import { Viewport } from './viewport.ts';
 
 const cfg = loadConfig();
-if (!cfg.nexusToken) throw new Error('NEXUS_SUPERVISOR_TOKEN is required');
+// The viewport links to nexusd as the Nexus app does (docs/DESIGN.md). The orchestrator proxy still speaks to
+// Nexus's MCP server with NEXUS_SUPERVISOR_TOKEN until it moves onto that link; without one it stays offline.
+const viewport = process.env.CONTROLPLANE_NEXUS ? new Viewport(parseTargets(process.env.CONTROLPLANE_NEXUS)) : undefined;
+if (!cfg.nexusToken && !viewport) throw new Error('set CONTROLPLANE_NEXUS (local, or ssh:<host>) for the viewport, or NEXUS_SUPERVISOR_TOKEN for the MCP proxy');
+if (!cfg.nexusToken) console.warn('no NEXUS_SUPERVISOR_TOKEN: the orchestrator proxy is offline; the viewport runs');
+void viewport?.start();
 assertSafeConfig(cfg);
 
 // The secret only the gateway presents. Created once, 0600, never logged.
@@ -80,6 +87,7 @@ const app = buildServer({
   clients: new ClientRegistry(cfg.clientsPath),
   gatewaySecret: fileSecret(cfg.gatewaySecretPath),
   status: () => ({ online: nexus.online, lastError: nexus.lastError, tools }),
+  viewport,
 });
 // Loopback by default: phones reach it through `tailscale serve`, orchestrators through the gateway.
 await app.listen({ host: cfg.host, port: cfg.port });

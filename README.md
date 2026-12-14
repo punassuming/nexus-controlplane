@@ -1,5 +1,10 @@
 # Nexus Control Plane
 
+> **Being revised for Nexus 0.23.** Nexus never shipped the supervisor token this README relies on, and its MCP
+> server now answers only a terminal's own token. The revised plan, [docs/DESIGN.md](docs/DESIGN.md), links to
+> nexusd the way the Nexus app does. Its first part, the **viewport**, works today: see [Viewport](#viewport).
+> The rest of this README describes the MCP proxy as built for Nexus 0.10, until phase 2 moves it onto the link.
+
 A supervising **MCP proxy** in front of [Nexus](https://github.com/punassuming/nexus). Outside orchestrator agents
 (Muse, a Codex agent, …) sign on through it and see Nexus's own tools. The proxy keeps each orchestrator to its own
 agents, sends anything that types into or closes a terminal to your phone for approval, enforces limits, and records
@@ -30,6 +35,28 @@ enforced. Revoking the supervisor token in Nexus cuts every orchestrator off at 
 
 Tracking issue: punassuming/nexus-controlplane#1. The Nexus side (supervisor token, `get_state`, `pause_session`,
 `resource_usage`) is punassuming/nexus#56. Without those tools the proxy still runs; see [Without #56](#without-56).
+
+## Viewport
+
+One live picture of every linked Nexus: agents and their state, what waits on you (agents' approval menus, command
+approvals), runs, terminals, alerts, and the list of what Nexus can do (`src/capabilities.ts`). It links to nexusd
+as the Nexus app does: the local socket with the admin token nexusd keeps next to it, or `ssh <host> nexus bridge`
+for a Nexus server. It only looks; the methods it may call are fixed in `src/nexusd/link.ts`.
+
+```
+npm run viewport                                 # this machine's Nexus, once
+CONTROLPLANE_NEXUS=local,ssh:harness npm run viewport -- --watch
+npm run viewport -- --json                       # what GET /api/viewport serves
+```
+
+Run it as yourself, outside any Nexus terminal (it refuses inside one, as Nexus's own command does, unless
+`NEXUS_ADMIN=1`). With `CONTROLPLANE_NEXUS` set, `npm start` serves it at `GET /api/viewport` and no longer needs
+`NEXUS_SUPERVISOR_TOKEN` (the orchestrator proxy stays offline without one).
+
+| Variable | Default | |
+|---|---|---|
+| `CONTROLPLANE_NEXUS` | `local` for `npm run viewport`; unset for `npm start` | Comma-separated: `local`, `local:<socket>`, `ssh:<host>` |
+| `NEXUS_SOCKET` | nexusd's own default | For `local` |
 
 ## Run
 

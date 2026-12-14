@@ -8,7 +8,8 @@
     "start": "tsx src/main.ts",
     "test": "node --import tsx --test test/*.test.ts",
     "gateway": "tsx src/gateway.ts",
-    "client": "tsx src/clients.ts"
+    "client": "tsx src/clients.ts",
+    "viewport": "tsx src/viewport-cli.ts"
   },
   "repository": {
     "type": "git",
