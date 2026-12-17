@@ -76,7 +76,8 @@ const connect = async (): Promise<void> => {
     setTimeout(connect, 15_000);
   }
 };
-void connect();
+// Without the supervisor token there is nothing to sign on with: the proxy stays offline instead of retrying.
+if (cfg.nexusToken) void connect();
 // Upstream tool lists change (a Nexus upgrade adds tools); transcripts age out.
 setInterval(() => void upstreams.refresh().then(() => { tools = nexus.toolDefs().map((t) => t.name); }), 5 * 60_000);
 setInterval(() => calls.prune(), 60 * 60_000);

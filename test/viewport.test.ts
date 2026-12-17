@@ -1,5 +1,6 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +12,7 @@ import { harness, serve, tmp } from './helpers.ts';
 import { ADMIN, MockNexusd, session, TERMINAL } from './mock-nexusd.ts';
 
 const FAKE_SSH = fileURLToPath(new URL('./fake-ssh.mjs', import.meta.url));
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OPTIONS = [
   { key: '1', label: 'Yes', kind: 'approve' as const, selected: true },
   { key: '3', label: 'No', kind: 'deny' as const },
@@ -125,7 +127,7 @@ test('viewport: every agent, what waits on a person, runs, and the capability li
   assert.equal(v.snapshot().capabilities, CAPABILITIES);
   // It only looked.
   assert.deepEqual(new Set(n.requests), new Set(['hello', 'list', 'workspace.approvals', 'run.list']));
-  assert.match(describeHost(h!), /local: Nexus 0\.23\.0, 3 terminals, 2 agents \(1 working, 1 need input\), 1 active runs/);
+  assert.match(describeHost(h!), /local: Nexus 0\.23\.0, 3 terminals, 2 agents \(1 working, 1 need input\), 1 active run$/m);
   assert.match(describeHost(h!), /tests asks: Run npm test\?  \[1 Yes \| 3 No\]/);
 });
 
@@ -173,6 +175,19 @@ test('viewport: runs show why when orchestration is off', async (t) => {
   assert.match(h!.runsNote!, /orchestration_off/);
 });
 
+test('viewport: runs appear once orchestration is turned on, with no event to say so', { timeout: 5_000 }, async (t) => {
+  const n = await nexusd(t);
+  n.orchestration = false;
+  const link = linkTo(n);
+  const v = new Viewport([link], { first: 20, max: 50 }, 30);
+  t.after(() => v.stop());
+  await v.start();
+  assert.equal(v.snapshot().hosts[0]!.runs, null);
+  n.orchestration = true;
+  await new Promise<void>((resolve) => v.on('change', () => v.snapshot().hosts[0]!.runs && resolve()));
+  assert.deepEqual(v.snapshot().hosts[0]!.runs, []);
+});
+
 test('viewport: a lost nexusd shows offline with its last picture, then comes back', async (t) => {
   const n = await nexusd(t);
   n.sessions = [session('s1', { agent: { id: 'claude', displayName: 'Claude Code', state: 'idle', since: 1 } })];
@@ -197,6 +212,40 @@ test('viewport: one host down does not hide another; a host never reached says w
   assert.equal(b!.online, false);
   assert.match(b!.error!, /nexusd is not running/);
   assert.match(describeHost(b!), /offline \(nexusd is not running/);
+});
+
+function viewportCli(t: TestContext, n: MockNexusd, ...args: string[]) {
+  const env: NodeJS.ProcessEnv = { ...process.env, CONTROLPLANE_NEXUS: 'local', NEXUS_SOCKET: n.socket };
+  delete env.NEXUS_SESSION_ID;
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/viewport-cli.ts', ...args], { env, cwd: ROOT });
+  t.after(() => child.kill());
+  let out = '';
+  child.stdout.on('data', (d) => (out += d));
+  const exited = new Promise<number | null>((r) => child.on('exit', (code) => r(code)));
+  return { child, exited, out: () => out };
+}
+
+test('cli: one picture exits 0 when every Nexus is online', async (t) => {
+  const n = await nexusd(t);
+  const cli = viewportCli(t, n);
+  assert.equal(await cli.exited, 0);
+  assert.match(cli.out(), /local: Nexus 0\.23\.0/);
+});
+
+test('cli: --watch stays up while nexusd restarts, and shows it back online', async (t) => {
+  const n = await nexusd(t);
+  const cli = viewportCli(t, n, '--watch', '--json');
+  const until = async (ok: () => boolean, ms: number) => {
+    for (const end = Date.now() + ms; !ok(); await new Promise((r) => setTimeout(r, 50)))
+      if (Date.now() > end) throw new Error('timed out; output so far: ' + cli.out().slice(-300));
+  };
+  await until(() => cli.out().includes('"online": true'), 10_000);
+  const seen = cli.out().length;
+  n.dropAll();
+  await until(() => cli.out().slice(seen).includes('"online": false'), 5_000);
+  const offline = cli.out().length;
+  await until(() => cli.out().slice(offline).includes('"online": true'), 8_000);
+  assert.equal(cli.child.exitCode, null);
 });
 
 test('link: a Nexus server over ssh, through its bridge', async (t) => {

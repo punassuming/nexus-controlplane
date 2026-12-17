@@ -40,7 +40,9 @@ if (args.has('--watch')) {
     process.exit(0);
   });
 } else {
-  print(viewport.snapshot());
+  // Read once, before stop(): closing the links marks every host offline.
+  const snap = viewport.snapshot();
+  print(snap);
   viewport.stop();
-  process.exitCode = viewport.snapshot().hosts.every((h) => h.online) ? 0 : 1;
+  process.exitCode = snap.hosts.every((h) => h.online) ? 0 : 1;
 }

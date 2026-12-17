@@ -74,7 +74,11 @@ export class Viewport extends EventEmitter<{ change: [host: string] }> {
   private hosts: Host[];
   private stopped = false;
 
-  constructor(targets: Target[] | NexusLink[], private retryMs = { first: 2_000, max: 60_000 }) {
+  constructor(
+    targets: Target[] | NexusLink[],
+    private retryMs = { first: 2_000, max: 60_000 },
+    private runsRecheckMs = 30_000,
+  ) {
     super();
     this.hosts = targets.map((t) => new Host(t instanceof NexusLink ? t : new NexusLink(t)));
   }
@@ -130,8 +134,9 @@ export class Viewport extends EventEmitter<{ change: [host: string] }> {
     if (this.stopped) return;
     clearTimeout(h.retry);
     h.backoff = Math.min(h.backoff ? h.backoff * 2 : this.retryMs.first, this.retryMs.max);
+    // Not unref'd: in `npm run viewport --watch` this timer is all that keeps the process up while nexusd restarts.
+    // stop() clears it.
     h.retry = setTimeout(() => void this.connect(h), h.backoff);
-    h.retry.unref();
   }
 
   private async readRuns(h: Host) {
@@ -141,6 +146,12 @@ export class Viewport extends EventEmitter<{ change: [host: string] }> {
     } catch (e) {
       h.runs = null;
       h.runsNote = (e as Error).message;
+      // Turning orchestration on sends no event, so ask again now and then until runs can be read.
+      if (h.link.online && !this.stopped) {
+        clearTimeout(h.runsTimer);
+        h.runsTimer = setTimeout(() => void this.readRuns(h).then(() => this.changed(h)), this.runsRecheckMs);
+        h.runsTimer.unref();
+      }
     }
   }
 
@@ -251,11 +262,13 @@ function view(h: Host): HostView {
 }
 
 /** A host as a few lines of text (the CLI's output). */
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
 export function describeHost(h: HostView): string {
   if (!h.online) return `${h.host}: offline${h.error ? ` (${h.error})` : ''}`;
   const c = h.counts;
   const lines = [
-    `${h.host}: Nexus ${h.nexus?.version}, ${c.terminals} terminals, ${c.agents} agents (${c.working} working, ${c.needsInput} need input), ${c.runs} active runs`,
+    `${h.host}: Nexus ${h.nexus?.version}, ${count(c.terminals, 'terminal')}, ${count(c.agents, 'agent')} (${c.working} working, ${c.needsInput} need input), ${count(c.runs, 'active run')}`,
   ];
   for (const a of h.agents) lines.push(`  ${a.state.padEnd(11)} ${a.agent.padEnd(8)} ${a.name}${a.branch ? `  [${a.branch}]` : ''}  ${a.cwd}`);
   if (h.waiting.length) lines.push('  waiting on you:');
